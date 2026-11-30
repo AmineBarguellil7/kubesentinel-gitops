@@ -20,11 +20,14 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
-    # The ServiceMonitor and PrometheusRule need the CRDs installed by the monitoring app.
-    # On a fresh cluster the first syncs can fail until those exist, so keep retrying.
+    # The ServiceMonitor and PrometheusRule need the CRDs installed by the monitoring app, so on a
+    # fresh cluster the first syncs can fail: retry a few times, with backoff.
+    # refresh: each retry syncs the LATEST commit. Without it, the retries stay on the commit that
+    # failed and a later fix commit has to wait for all of them.
     retry:
-      limit: 10
+      limit: 5
+      refresh: true
       backoff:
-        duration: 15s
+        duration: 10s
         factor: 2
-        maxDuration: 3m
+        maxDuration: 2m
