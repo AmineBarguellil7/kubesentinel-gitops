@@ -1,0 +1,18 @@
+# The agent's incidents (SQLite). "standard" is kind's local-path provisioner
+# (rancher.io/local-path): the data lives on one node and goes away with the cluster.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agent-data
+  namespace: kubesentinel
+  labels:
+    app: agent
+  annotations:
+    # Removing this file from Git must not delete the incidents.
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  storageClassName: standard
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi

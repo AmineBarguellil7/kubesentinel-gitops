@@ -48,6 +48,9 @@ immediately:
 kubectl -n argocd annotate application demo argocd.argoproj.io/refresh=normal --overwrite
 ```
 
+If a commit cannot be applied, the `demo` app retries 5 times with backoff, and each retry uses the
+latest commit (`retry.refresh`), so pushing a fix is always enough.
+
 ## Adding an application
 
 1. Put its manifests in `apps/<name>/`.
@@ -107,8 +110,10 @@ Secret (`grafana.admin.existingSecret`). Set it back to `false` after recording.
   | Alert | Fires when | Severity |
   | --- | --- | --- |
   | `DemoHighErrorRate` | more than 10% of a service's requests over 2m are 5xx, for 1m | critical |
-  | `DemoPodCrashLooping` | a demo pod restarted more than 2 times in 10m | warning |
+  | `DemoPodUnhealthy` | a demo container is in CrashLoopBackOff or cannot start (image, config), was OOMKilled and restarted in the last 30m, restarted more than 2 times in 30m, or was not ready for 5m; for 1m. Stays active through long backoffs; clears when the pod is healthy again or replaced | warning |
   | `DemoServiceDown` | api, orders or payments has no target up (scrape failing, or no pods at all) for 1m | critical |
+
+  `tests/run.sh` unit-tests them with promtool (needs Docker).
 
 - `apps/demo/dashboards/demo-shop.json` is the Grafana dashboard "KubeSentinel - Demo shop"
   (requests/s, 5xx rate and share, p95 latency, pod restarts, memory per pod). Kustomize turns it
@@ -124,14 +129,16 @@ when it can, a fix PR on this repo that a human approves or rejects from Slack.
 ```
 Alertmanager --webhook--> agent /alert
   gather_evidence -> diagnose (Groq) -> propose_fix (LLM + code reviewer -> PR) -> notify (Slack)
-Slack "Approve and merge" -> squash-merge PR -> Argo CD deploys -> agent watches the rollout
+Slack "Approve and merge" -> squash-merge PR -> Argo CD deploys -> agent verifies the rollout
 ```
 
 - **One incident, one message.** `alertmanager.config` in `apps/monitoring-app.yaml` groups
   `namespace="demo"` alerts by `namespace` only (`group_wait: 30s`, `group_interval: 5m`,
   `send_resolved: true`), so alerts that fire together arrive as one group. The agent posts one
-  message per group listing every firing alert, updates it when alerts join or clear, and replies
-  in its thread when the group resolves. One incident = one diagnosis = at most one PR.
+  message per group listing every firing alert and updates it when alerts join or clear. One
+  incident = one diagnosis = at most one PR. Alerts that fire again within 30 minutes for the same
+  service and cause (computed by code from the pods: `oom`, `crash`, `image_pull`, ...) join the
+  existing incident. A different cause is a new incident, which supersedes the old one.
 - **Root cause, not nearest dependency.** The prompt carries the call chain
   (api -> orders -> payments, orders -> redis), and code computes which services are themselves
   broken. The suspected service must be the first broken one in the chain; otherwise the model is
@@ -141,12 +148,17 @@ Slack "Approve and merge" -> squash-merge PR -> Argo CD deploys -> agent watches
   limits, literal env var values, httpGet probe paths/ports. The old value must match `main`, and
   the diff must be at most 4 changed lines. Accepted changes are committed (formatting preserved)
   on a `fix/<alertname>-<incident id>` branch and opened as a PR with the diagnosis and the diff.
-  An open KubeSentinel PR for the same change is reused, never duplicated.
+  An open KubeSentinel PR for the same change is reused, never duplicated, but only if its
+  content is exactly the reviewed change.
 - **Approval in Slack** (Socket Mode, no public endpoint). The incident message shows the PR link,
-  the diff and two buttons. *Approve and merge* squash-merges the PR, deletes the branch, and the
-  agent then watches the Deployment (read-only) until it runs the new value with all replicas
-  ready, and posts the time to recovery in the thread. *Reject* closes the PR and deletes the
-  branch. Each button works once. `SLACK_APPROVERS` (Slack user IDs) can restrict who may click.
+  the diff and two buttons. *Approve and merge* squash-merges the PR and deletes the branch.
+  *Reject* closes the PR and deletes the branch. Each button works once. Buttons disappear when
+  the incident closes or is superseded; a click on an unknown or closed incident is refused and
+  changes nothing. `SLACK_APPROVERS` (Slack user IDs) can restrict who may click.
+- **Honest resolution.** "Resolved" is posted only when a fix was merged, its value is live, the
+  rollout is healthy with no restarts for 3 minutes, and the alerts have cleared. If the alerts
+  clear without a merged fix, the agent says "Alerts cleared without a fix; pod may still be
+  unhealthy" and closes the incident after 30 quiet minutes (its PR stays open in GitHub).
 - **Never pushes to main.** The agent writes only to `fix/*` branches; `main` changes only through
   the merge of a PR a human approved. Branch protection on `main` (require a PR) is a good second
   guard.
@@ -157,11 +169,13 @@ Slack "Approve and merge" -> squash-merge PR -> Argo CD deploys -> agent watches
   `SLACK_APP_TOKEN`, `SLACK_CHANNEL_ID` and `GITHUB_TOKEN` (fine-grained: this repo only,
   contents + pull requests read/write) from the Secret `kubesentinel-agent`, created from local
   files by `make agent-secrets` in the kubesentinel repo.
-- **State is in memory** (MVP): a restart forgets open incidents; their buttons then answer
-  "not known any more" and the PR has to be handled in GitHub.
+- **Survives restarts.** Incidents are stored in SQLite on the `agent-data` volume (64Mi,
+  local-path). At startup and every 5 minutes the agent compares them with GitHub: it picks up PRs
+  merged or closed there, finishes clicks interrupted by a restart, and reports open KubeSentinel
+  PRs it has no incident for (without buttons).
 - Image `kubesentinel-agent:dev` is built and loaded into kind by `make images`. Non-secret
   settings are env vars in `apps/agent/deployment.yaml`: `GROQ_MODEL`, `PROMETHEUS_URL`,
-  `TARGET_NAMESPACE`, `GITOPS_REPO`, `GITOPS_BASE`, `SLACK_APPROVERS`.
+  `TARGET_NAMESPACE`, `GITOPS_REPO`, `GITOPS_BASE`, `SLACK_APPROVERS`, `DB_PATH`.
 
 Logs: `make agent-logs` in the kubesentinel repo.
 

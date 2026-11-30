@@ -6,8 +6,10 @@ metadata:
   labels:
     app: agent
 spec:
-  # One replica: the Slack thread mapping is kept in memory.
+  # One replica, and the old pod stops before the new one starts: SQLite has a single writer.
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: agent
@@ -22,6 +24,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -53,6 +56,8 @@ spec:
               value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
             - name: TARGET_NAMESPACE
               value: demo
+            - name: DB_PATH
+              value: /data/incidents.db
           readinessProbe:
             httpGet:
               path: /healthz
@@ -82,7 +87,12 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: data
+              mountPath: /data
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
+        - name: data
+          persistentVolumeClaim:
+            claimName: agent-data
