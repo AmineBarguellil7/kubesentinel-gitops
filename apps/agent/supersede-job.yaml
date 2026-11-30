@@ -1,0 +1,53 @@
+# One-off cleanup (2026-11-30): removes the buttons of old incident messages. Delete after it ran.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: supersede-20261130
+  namespace: kubesentinel
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: agent-supersede  # not "agent": the Service must not select it
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: supersede
+          image: kubesentinel-agent:dev
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, app.supersede]
+          args:
+            - --note
+            - "Superseded by incident 4e59db5: same problem (payments OOMKilled), fixed by PR #1 (merged as e8eb605). No action needed."
+            - "0a0529e:1795876973.573679"
+            - "e13702e:1796039129.411969"
+            - "2c8cd20:1796040175.319079"
+            - "2c8cd20:1796040774.416459"
+            - "57ce475:1796042694.994369"
+            - "678884f:1796044015.718119"
+            - "fa02f8a:1796047404.024139"
+            - "01b2c76:1796048573.337189"
+          envFrom:
+            - secretRef:
+                name: kubesentinel-agent
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
