@@ -1,0 +1,77 @@
+# Unit tests of apps/demo/prometheusrule.yaml. Run with tests/run.sh
+rule_files: [rules.yaml]
+evaluation_interval: 30s
+tests:
+  # OOMKilled every 8-10 minutes with CrashLoopBackOff in between and short healthy periods
+  # (what made DemoPodCrashLooping flap on 2026-11-30). Replaced by a healthy pod at 60m.
+  - interval: 1m
+    name: oom crash loop stays active until the pod is replaced
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="demo",pod="payments-old",container="payments",service="ksm"}'
+        values: '0x4 1x8 2x9 3x9 4x9 5x9 6x7 stale'
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="demo",pod="payments-old",container="payments",reason="OOMKilled",service="ksm"}'
+        values: '_x4 1x54 stale'
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="payments-old",container="payments",reason="CrashLoopBackOff",service="ksm"}'
+        values: '_x20 1x3 stale'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="payments-old",container="payments",service="ksm"}'
+        values: '1x4 0x2 1x5 0x3 1x43 stale'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="payments-new",container="payments",service="ksm"}'
+        values: '_x58 0 1x40'
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="DemoPodUnhealthy",alertstate="firing"}[45m:1m])
+        eval_time: 57m  # firing at every minute from 13m to 57m
+        exp_samples:
+          - labels: '{alertname="DemoPodUnhealthy",alertstate="firing",namespace="demo",pod="payments-old",container="payments",service="payments",severity="warning"}'
+            value: 45
+      - expr: ALERTS{alertname="DemoPodUnhealthy"}
+        eval_time: 65m
+        exp_samples: []
+
+  - interval: 1m
+    name: bad image tag on a new pod while the old pod keeps serving
+    input_series:
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="payments-old",container="payments"}'
+        values: '1x40'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="payments-bad",container="payments"}'
+        values: '_x4 0x14 stale'
+      - series: 'kube_pod_container_status_restarts_total{namespace="demo",pod="payments-bad",container="payments"}'
+        values: '_x4 0x14 stale'
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="payments-bad",container="payments",reason="ImagePullBackOff"}'
+        values: '_x5 1 stale 1x3 stale 1x6 stale'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DemoPodUnhealthy
+        exp_alerts:
+          - exp_labels: {namespace: demo, pod: payments-bad, container: payments, service: payments, severity: warning}
+            exp_annotations:
+              summary: Pod of demo service payments is unhealthy
+              description: >-
+                Pod payments-bad of service payments in namespace demo is crash looping, OOMKilled,
+                cannot start its container (image or config), or is not ready.
+      - eval_time: 21m
+        alertname: DemoPodUnhealthy
+        exp_alerts: []
+
+  - interval: 1m
+    name: no alert for one ordinary restart, an old OOM, a slow start or a finished load job
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="demo",pod="api-1",container="api"}'
+        values: '9x5 10x60'
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="demo",pod="api-1",container="api",reason="Unknown"}'
+        values: '1x65'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="api-1",container="api"}'
+        values: '1x65'
+      - series: 'kube_pod_container_status_restarts_total{namespace="demo",pod="orders-1",container="orders"}'
+        values: '4x65'
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="demo",pod="orders-1",container="orders",reason="OOMKilled"}'
+        values: '1x65'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="orders-1",container="orders"}'
+        values: '1x65'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="payments-1",container="payments"}'
+        values: '_x9 0 1x50'
+      - series: 'kube_pod_container_status_ready{namespace="demo",pod="checkout-load-x",container="load"}'
+        values: '0x65'
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="DemoPodUnhealthy",alertstate="firing"}[60m:1m])
+        eval_time: 60m
+        exp_samples: []

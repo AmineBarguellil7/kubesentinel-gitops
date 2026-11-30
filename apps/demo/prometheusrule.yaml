@@ -27,24 +27,46 @@ spec:
               {{ $value | humanizePercentage }} of the requests handled by service
               {{ $labels.service }} in namespace {{ $labels.namespace }} returned a 5xx
               over the last 2 minutes (threshold: 10%).
-        - alert: DemoPodCrashLooping
-          # The metric comes from kube-state-metrics' scrape, so its own "service" label would be
-          # monitoring-kube-state-metrics. Aggregate it away and use the container name instead.
+        - alert: DemoPodUnhealthy
+          # Looks at the state of the container, not only at how often it restarts, so the alert
+          # stays active during long CrashLoopBackOff waits (up to 5m) and while a crashing pod is
+          # briefly up. Any of:
+          #   1. waiting on a crash, an image pull or a bad config, at any time in the last 10m
+          #   2. last killed by OOM, and restarted in the last 30m
+          #   3. more than 2 restarts in 30m (changes() counts exactly; increase() extrapolates)
+          #   4. never ready in the last 5m
+          # The final "and" drops pods that no longer exist: when a fix replaces the pod, the
+          # alert clears at once instead of waiting for those windows.
+          # The metrics come from kube-state-metrics, so their "service" label is replaced by the
+          # container name. Only the demo's containers: a finished load job is never "ready".
           expr: |
             label_replace(
-              sum by (namespace, pod, container) (
-                increase(kube_pod_container_status_restarts_total{namespace="demo"}[10m])
-              ),
+              max by (namespace, pod, container) (
+                max_over_time(kube_pod_container_status_waiting_reason{namespace="demo", container=~"api|orders|payments|redis", reason=~"CrashLoopBackOff|ImagePullBackOff|ErrImagePull|InvalidImageName|CreateContainerConfigError|CreateContainerError|RunContainerError"}[10m]) == 1
+                or
+                (
+                  kube_pod_container_status_last_terminated_reason{namespace="demo", container=~"api|orders|payments|redis", reason="OOMKilled"} == 1
+                  and on (namespace, pod, container)
+                  changes(kube_pod_container_status_restarts_total{namespace="demo"}[30m]) > 0
+                )
+                or
+                changes(kube_pod_container_status_restarts_total{namespace="demo", container=~"api|orders|payments|redis"}[30m]) > 2
+                or
+                max_over_time(kube_pod_container_status_ready{namespace="demo", container=~"api|orders|payments|redis"}[5m]) == 0
+              )
+              and on (namespace, pod, container)
+              kube_pod_container_status_ready{namespace="demo"},
               "service", "$1", "container", "(.+)"
-            ) > 2
+            )
+          for: 1m
           labels:
             severity: warning
           annotations:
-            summary: "Pod of demo service {{ $labels.container }} is crash looping"
+            summary: "Pod of demo service {{ $labels.container }} is unhealthy"
             description: >-
               Pod {{ $labels.pod }} of service {{ $labels.container }} in namespace
-              {{ $labels.namespace }} restarted {{ $value | printf "%.0f" }} times in the
-              last 10 minutes (threshold: 2).
+              {{ $labels.namespace }} is crash looping, OOMKilled, cannot start its container
+              (image or config), or is not ready.
         - alert: DemoServiceDown
           # No scrape target of the service is up: either every scrape fails (up == 0), or the
           # target is gone entirely because the service has no ready endpoints (absent).
