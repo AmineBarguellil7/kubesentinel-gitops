@@ -52,6 +52,9 @@ spec:
             # the channel.
             - name: SLACK_APPROVERS
               value: U0CMB55AYRK
+            # Extra human-readable stream, one line per step (make agent-demo-logs). No secrets.
+            - name: DEMO_LOG
+              value: "true"
             - name: PROMETHEUS_URL
               value: http://monitoring-kube-prometheus-prometheus.monitoring:9090
             - name: TARGET_NAMESPACE

@@ -136,8 +136,8 @@ spec:
                 memory: 96Mi
 
         grafana:
-          # Off to save RAM (MVP). Set to true to bring Grafana and the demo dashboard back.
-          enabled: false
+          # On for the demo recording. Set to false afterwards to save RAM (MVP).
+          enabled: true
           # Local cluster only. Never reuse this pattern outside a laptop.
           adminUser: admin
           adminPassword: kubesentinel
