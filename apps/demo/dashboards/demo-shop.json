@@ -305,6 +305,7 @@
           "min": 0,
           "decimals": 0,
           "custom": {
+            "axisSoftMax": 3,
             "lineWidth": 2,
             "fillOpacity": 10,
             "showPoints": "never",
