@@ -287,8 +287,8 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Pod restarts",
-      "description": "Cumulative container restarts per pod (kube-state-metrics).",
+      "title": "Pod restarts (last 10m)",
+      "description": "Container restarts per pod in the last 10 minutes (increase over 10m, kube-state-metrics). 0 when healthy; spikes during an incident.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -303,6 +303,7 @@
         "defaults": {
           "unit": "short",
           "min": 0,
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 10,
@@ -333,7 +334,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (pod) (kube_pod_container_status_restarts_total{namespace=\"demo\"})",
+          "expr": "round(sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=\"demo\"}[10m])))",
           "legendFormat": "{{pod}}",
           "range": true
         }
