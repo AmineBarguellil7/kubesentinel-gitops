@@ -52,7 +52,3 @@ kubectl -n argocd annotate application demo argocd.argoproj.io/refresh=normal --
 ```
 
 If a commit can't be applied, the `demo` app retries 5 times with a growing wait, always using the latest commit. So pushing a fix is enough; nothing needs to be unblocked by hand.
-
-## Secrets
-
-No keys or tokens are stored here. The agent's Secret is created outside Git by `make agent-secrets` in the [kubesentinel](https://github.com/AmineBarguellil7/kubesentinel) repo.
